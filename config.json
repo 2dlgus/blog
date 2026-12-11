@@ -49,23 +49,23 @@
     {
       "key": "MX",
       "name": "로우코드 운영기",
-      "desc": "Mendix 화면·성능·SSO·데이터 모델·보고",
+      "desc": "Mendix 화면, 성능, SSO, 데이터 모델, 보고",
       "category": "Stack/Lowcode",
-      "pattern": "<li>시리즈 (\\d+)/(\\d+)</li>",
+      "pattern": "(?:<li>시리즈 |data-series=\"MX-)(\\d+)",
       "home": true
     },
     {
       "key": "ITS",
       "name": "현장 데이터 서비스 구축기",
-      "desc": "업무 재설계·ML 분류·사내 LLM·Kubernetes 배포",
+      "desc": "업무 재설계, ML 분류, 사내 LLM, Kubernetes 배포",
       "category": "Stack/PythonFramework",
-      "pattern": "현장 데이터 서비스 구축기 (\\d+)편()",
+      "pattern": "(?:현장 데이터 서비스 구축기 |data-series=\"ITS-)(\\d+)",
       "home": true
     },
     {
       "key": "DAY",
       "name": "AWS DEA 각색 문제",
-      "desc": "하루 5문제 · 보기별 오답 해설",
+      "desc": "하루 5문제, 보기별 오답 해설",
       "category": "Study/AWS",
       "title": "각색 문제 Day (\\d+)",
       "home": false
@@ -73,7 +73,7 @@
     {
       "key": "SAMPLE",
       "name": "AWS DEA 공식 샘플 문제",
-      "desc": "공식 샘플 문제 한 문제씩 · 도식과 정답 해설",
+      "desc": "공식 샘플 문제 풀이, 도식과 정답 해설",
       "category": "Study/AWS",
       "title": "공식 샘플 문제()",
       "home": false
