@@ -423,20 +423,16 @@ def head(title, desc, url, image=None, extra='', noindex=False, cur=None):
 
 
 def topbar(cur=None):
-    ctop = (cur or '').split('/')[0]
-    items = [(cat_url(t), lbl(t), ctop == t) for t, _ in menu]
-    items.append(('/series/', '시리즈', ctop.startswith('ser:') or cur == 'series'))
-    items.append((C['about'], '소개', cur == 'about'))
-    nav = ''.join(f'<a href="{u}"{" class=on aria-current=page" if on else ""}>{E(t)}</a>' for u, t, on in items)
+    c = cur or ''
+    on = 'series' if c == 'series' or c.startswith('ser:') else 'about' if c == 'about' else 'posts' if c else ''
+    items = [('/category/', '글', 'posts'), ('/series/', '시리즈', 'series'), (C['about'], '소개', 'about')]
+    nav = ''.join(f'<a href="{u}"{" class=on aria-current=page" if k == on else ""}>{t}</a>' for u, t, k in items)
     return f'''<a class="skip" href="#main">본문 바로가기</a>
 <header class="topbar"><div class="tin">
   <a class="logo" href="/">{C['site']}</a>
   <nav class="gnb" aria-label="주 메뉴">{nav}</nav>
-  <div class="util">
-    <form class="gs" action="/category/" role="search"><input name="q" type="search" placeholder="글 검색" aria-label="글 검색" autocomplete="off"><button type="submit" aria-label="검색">{SVG['search']}</button></form>
-    <a class="ib sb" href="/category/#q" aria-label="검색">{SVG['search']}</a>
-    <button class="ib" id="theme" type="button" aria-label="화면 모드 전환">{SVG['moon']}</button>
-  </div>
+  <a class="ib" href="/category/#q" aria-label="검색">{SVG['search']}</a>
+  <button class="ib" id="theme" type="button" aria-label="화면 모드 전환">{SVG['moon']}</button>
 </div></header>'''
 
 
@@ -446,70 +442,56 @@ def footer():
 </body></html>'''
 
 
-def ser_badge(p, link=False):
-    if not p['series']:
-        return ''
-    s = SER[p['series'][0]]
-    if link:
-        return f'<a class="sbd" href="{ser_url(s)}">{E(s["name"])} {p["series"][1]}/{s["count"]}</a>'
-    return f'<span class="sbd">{E(s["name"])} {p["series"][1]}</span>'
-
-
-def row(p, no):
+def sub_of(p):
+    """small label at the end of a list line: the series and its number, or the category"""
     s = p['series']
+    return f'{SER[s[0]]["name"]} {s[1]}' if s else leaf(p['cat'])
+
+
+def item(p, lead, tail=None):
     key = E(' '.join([p['excerpt'], leaf(p['cat'])] + p['tags']).lower())
-    return (f'<tr data-n="{no}" data-d="{p["date"][:10]}" data-s="{s[0] if s else ""}" data-k="{key}">'
-            f'<td class="no">{no}</td><td class="tt"><a href="{purl(p)}">{E(p["title"])}</a></td>'
-            f'<td class="cc">{E(leaf(p["cat"]))}</td><td class="cs">{ser_badge(p)}</td><td class="cd">{fdate(p["date"])}</td></tr>')
+    return (f'<li data-k="{key}"><a href="{purl(p)}"><time>{lead}</time><b>{E(p["title"])}</b>'
+            f'<span>{E(tail or sub_of(p))}</span></a></li>')
 
 
-def th(label, cls, key=None):
-    inner = f'<button type="button" class="ths" data-sort="{key}">{label}<span class="ar" aria-hidden="true"></span></button>' if key else label
-    return f'<th class="{cls}" scope="col">{inner}</th>'
+def plist(items, mode='month', nums=None):
+    """month: grouped by month, day in front / date: one list, full date / num: one list, number in front"""
+    if mode == 'num':
+        return '<ol class="pl nm">' + ''.join(item(p, f'{n:02d}', fdate(p['date'])) for p, n in zip(items, nums)) + '</ol>'
+    if mode == 'date':
+        return '<ul class="pl">' + ''.join(item(p, fdate(p['date'])) for p in items) + '</ul>'
+    out, cur = [], None
+    for p in items:
+        m = p['date'][:7]
+        if m != cur:
+            out.append(('</ul></section>' if cur else '') + f'<section class="mg"><h2>{m.replace("-", ".")}</h2><ul class="pl md">')
+            cur = m
+        out.append(item(p, p['date'][5:10].replace('-', '.')))
+    return ''.join(out) + ('</ul></section>' if cur else '')
 
 
-def table(items, nums=None, per=0, sort='d:-1', lite=False):
-    """nums: numbers for the No column (None = descending position). sort: initial order shown in the header, '' = fixed"""
-    nums = nums if nums is not None else [len(items) - i for i in range(len(items))]
-    body = ''.join(row(p, n) for p, n in zip(items, nums))
-    k = (lambda x: x) if sort else (lambda x: None)
-    head = th('No', 'no', k('n')) + th('제목', 'tt', k('t')) + th('분류', 'cc') + th('시리즈', 'cs') + th('날짜', 'cd', k('d'))
-    one = ' nocc' if not lite and len({p['cat'] for p in items}) == 1 else ''
-    return (f'<div class="ltw{" lite" if lite else ""}{one}"><table class="lt"{f" data-sort={sort} data-per={per}" if sort else ""}>'
-            f'<thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>'
-            f'<p class="lemp" hidden>조건에 맞는 글이 없습니다</p></div>' + ('<div class="pager"></div>' if per else ''))
-
-
-def fbar(items, series=True):
-    years = sorted({p['date'][:4] for p in items}, reverse=True)
-    sk = [s for s in C['series'] if any(p['series'] and p['series'][0] == s['key'] for p in items)]
-    out = (f'<div class="fbar" role="search" aria-label="조회 조건"><label class="fq">{SVG["search"]}'
-           f'<input id="q" type="search" placeholder="키워드 검색" aria-label="키워드 검색" autocomplete="off"></label>')
-    if series and len(sk) > 1:
-        out += ('<label class="ff"><span class="k">시리즈</span><select id="fs"><option value="">전체</option>' +
-                ''.join(f'<option value="{s["key"]}">{E(s["name"])}</option>' for s in sk) + '</select></label>')
-    if len(years) > 1:
-        out += ('<label class="ff"><span class="k">연도</span><select id="fy"><option value="">전체</option>' +
-                ''.join(f'<option>{y}</option>' for y in years) + '</select></label>')
-    return out + '</div>'
-
-
-def stabs(tabs, n):
-    """tabs: [(label, url, count, on)]"""
-    a = ''.join(f'<a href="{u}"{" class=on aria-current=page" if on else ""}>{E(t)}<b>{c}</b></a>' for t, u, c, on in tabs)
-    return f'<div class="stabs"><nav aria-label="분류">{a}</nav><span class="cnt" id="cnt" aria-live="polite" data-dup hidden>{n}건</span></div>'
-
-
-def cat_tabs(c=None):
+def chips(c=None):
+    """top categories, and the sub categories of the chosen one"""
     top = c.split('/')[0] if c else None
+
+    def a(t, u, n, on):
+        return f'<a href="{u}"{" class=on aria-current=page" if on else ""}>{E(t)}<i>{n}</i></a>'
+    out = '<nav class="chips" aria-label="분류">' + a('전체', '/category/', len(posts), c is None) + \
+        ''.join(a(lbl(t), cat_url(t), count(t), top == t) for t, _ in menu) + '</nav>'
     subs = next((s for t, s in menu if t == top), [])
     if subs:
-        return [('전체', cat_url(top), count(top), c == top)] + [(lbl(s), cat_url(f'{top}/{s}'), count(f'{top}/{s}'), c == f'{top}/{s}') for s in subs]
-    return [('전체', '/category/', len(posts), c is None)] + [(lbl(t), cat_url(t), count(t), c == t) for t, _ in menu]
+        out += '<nav class="chips sub" aria-label="세부 분류">' + a('전체', cat_url(top), count(top), c == top) + \
+            ''.join(a(lbl(s), cat_url(f'{top}/{s}'), count(f'{top}/{s}'), c == f'{top}/{s}') for s in subs) + '</nav>'
+    return out
 
 
-def page_head(title, acts=''):
-    return f'<div class="ph"><h1>{E(title)}</h1>{f"<div class=acts>{acts}</div>" if acts else ""}</div>'
+def lhead(title, n=None, desc='', unit='편'):
+    cnt = f'<small>{n}{unit}</small>' if n is not None else ''
+    return f'<header class="lh"><h1>{E(title)}{cnt}</h1>{f"<p>{E(desc)}</p>" if desc else ""}</header>'
+
+
+QBOX = (f'<label class="lq">{SVG["search"]}<input id="q" type="search" placeholder="제목, 태그로 찾기" aria-label="글 찾기" autocomplete="off"></label>'
+        '<p class="lemp" hidden>찾는 글이 없습니다</p>')
 
 
 def shell(main, cls=''):
@@ -524,13 +506,6 @@ def write(path, s):
     open(full, 'w', encoding='utf-8').write(s)
 
 
-def listing(title, url, items, cur=None, tabs=None, nums=None, noindex=False, desc=None, acts='', sort='d:-1', per=20, h1=None):
-    main = page_head(h1 or title, acts) + fbar(items, series=not (cur or '').startswith('ser:')) + \
-        (stabs(tabs, len(items)) if tabs else '<div class="stabs bare"><span class="cnt" id="cnt" aria-live="polite" data-dup hidden></span></div>') + \
-        table(items, nums, per=per, sort=sort)
-    return head(title, desc or f'{title} {len(items)}편', url, noindex=noindex, cur=cur) + shell(main) + footer()
-
-
 # ---------- build ----------
 VER = datetime.datetime.now(KST).strftime('%Y%m%d%H%M')
 if os.path.exists(DIST):
@@ -541,49 +516,43 @@ shutil.copytree(os.path.join(ROOT, 'static'), DIST)
 nser = sum(1 for s in C['series'] if s['count'])
 
 
-def bars(title, rows, total):
-    """rows: [(label, url, count)]"""
-    out = ''.join(f'<a class="hbar" href="{u}"><span class="bt"><span>{E(t)}</span><b>{n}<em>{round(n * 100 / total)}%</em></b></span>'
-                  f'<span class="tr"><i style="width:{n * 100 / total:.1f}%"></i></span></a>' for t, u, n in rows)
-    return f'<section><h2>{title}</h2><div class="bars">{out}</div></section>'
+def ser_card(s):
+    return (f'<a class="sc" href="{ser_url(s)}"><b>{E(s["name"])}</b><span>{E(s["desc"])}</span>'
+            f'<small>{s["count"]}편, 최근 {fdate(s["last"])}</small></a>')
 
 
-subcats = sorted([(lbl(s), cat_url(f'{t}/{s}'), count(f'{t}/{s}')) for t, ss in menu for s in ss] +
-                 [(lbl(t), cat_url(t), count(t)) for t, ss in menu if not ss], key=lambda r: -r[2])
-toptags = sorted(((t, tag_url(t), n) for t, n in TAGC.items() if t in TAGPAGE), key=lambda r: (-r[2], r[0]))[:6]
-stats = ('<div class="hst">' + bars('분류별', subcats[:6], len(posts)) +
-         bars('시리즈별', [(s['name'], ser_url(s), s['count']) for s in sorted(C['series'], key=lambda s: -s['count']) if s['count']][:6], len(posts)) +
-         bars('태그별', toptags, len(posts)) + '</div>')
 write('/', head(C['site'], C['lead'], '/') + shell(
-    page_head(C['lead']) + fbar(posts) + stabs(cat_tabs(), len(posts)) + table(posts, per=10) + stats) + footer())
+    f'<section class="hintro"><img class="av" src="/img/cover.webp" alt="" width="80" height="80" decoding="async">'
+    f'<h1>{E(C["lead"])}</h1><p>{E(C.get("intro", "회사에서 만든 것과 공부한 것을 적어 둡니다."))}</p>'
+    f'<a class="more" href="{C["about"]}">소개</a></section>'
+    f'<section class="hs"><div class="sh"><h2>시리즈</h2><a href="/series/">전체 {nser}개</a></div><div class="sg">' +
+    ''.join(ser_card(s) for s in C['series'] if s['count'] and s.get('home')) + '</div></section>'
+    f'<section class="hs"><div class="sh"><h2>최근 글</h2><a href="/category/">전체 {len(posts)}편</a></div>' +
+    plist(posts[:10], 'date') + '</section>', ' home') + footer())
 
 # all posts + categories
-write('/category/', listing('전체 글', '/category/', posts, cur='all', tabs=cat_tabs()))
+write('/category/', head('글', f'전체 글 {len(posts)}편', '/category/', cur='all') + shell(
+    lhead('글', len(posts)) + chips() + QBOX + plist(posts)) + footer())
 for top, subs in menu:
     for c in [top] + [f'{top}/{s}' for s in subs]:
         items = [p for p in posts if in_cat(p, c)]
-        write(cat_url(c), listing(leaf(c), cat_url(c), items, cur=c, tabs=cat_tabs(c), h1=lbl(top)))
+        write(cat_url(c), head(leaf(c), f'{leaf(c)} {len(items)}편', cat_url(c), cur=c) + shell(
+            lhead(leaf(c), len(items)) + chips(c) + QBOX + plist(items)) + footer())
 
 # series
-srows = ''.join(
-    f'<tr><td class="no">{i}</td><td class="tt"><a href="{ser_url(s)}">{E(s["name"])}</a></td><td class="ce">{E(s["desc"])}</td>'
-    f'<td class="cc">{s["count"]}편</td><td class="cd">{fdate(s["last"])}</td></tr>'
-    for i, s in enumerate([s for s in C['series'] if s['count']], 1))
 write('/series/', head('시리즈', f'연재 글 모음 {nser}개', '/series/', cur='series') + shell(
-    page_head('시리즈') +
-    '<div class="ltw"><table class="lt"><thead><tr><th class="no" scope="col">No</th><th class="tt" scope="col">시리즈</th>'
-    '<th class="ce" scope="col">내용</th><th class="cc" scope="col">편수</th><th class="cd" scope="col">최근 글</th></tr></thead><tbody>' +
-    srows + '</tbody></table></div>') + footer())
+    lhead('시리즈', nser, unit='개') + '<div class="sg">' + ''.join(ser_card(s) for s in C['series'] if s['count']) + '</div>') + footer())
 for s in C['series']:
     if s['count']:
-        write(ser_url(s), listing(s['name'], ser_url(s), s['posts'], cur='ser:' + s['key'], sort='n:1',
-                                  nums=[p['series'][1] for p in s['posts']], desc=f'{s["name"]} {s["count"]}편, {s["desc"]}',
-                                  acts='<a class="btn" href="/series/">시리즈 목록</a>'))
+        write(ser_url(s), head(s['name'], f'{s["name"]} {s["count"]}편, {s["desc"]}', ser_url(s), cur='ser:' + s['key']) + shell(
+            f'<a class="kick" href="/series/">시리즈</a>' + lhead(s['name'], s['count'], s['desc']) +
+            plist(s['posts'], 'num', [p['series'][1] for p in s['posts']])) + footer())
 
 # tags (only tags shared by 2+ posts)
 for t in TAGPAGE:
     items = [p for p in posts if t in p['tags']]
-    write(tag_url(t), listing('#' + t, tag_url(t), items, acts='<a class="btn" href="/category/">전체 글</a>'))
+    write(tag_url(t), head('#' + t, f'#{t} {len(items)}편', tag_url(t), cur='all') + shell(
+        f'<a class="kick" href="/category/">글</a>' + lhead('#' + t, len(items)) + plist(items, 'date')) + footer())
 
 
 # posts
@@ -624,34 +593,21 @@ for p in allposts:
     if p['fmt'] == 'legacy':
         body = f'<div class="legacy">{body}</div>'
     kind = ' k-aws' if p['cat'] == 'Study/AWS' else ''
-    # left list: the series, or the posts of the same category
+    # the series this post belongs to, as a folded list
+    serbox = ''
     if ser:
-        group, gname, gurl = ser['posts'], ser['name'], ser_url(ser)
-    elif not unl:
-        group, gname, gurl = [q for q in posts if q['cat'] == p['cat']], leaf(p['cat']), cat_url(p['cat'])
-    else:
-        group, gname, gurl = [], '', ''
-    side = serbox = back = ''
-    if group:
-        rows = ''.join(
-            f'<a class="sl-row{" on" if q is p else ""}" href="{purl(q)}"{" aria-current=page" if q is p else ""}><span class="sl-tt">{E(q["title"])}</span>'
-            f'<span class="sl-sub">{(str(q["series"][1]) + "편 | ") if ser else ""}{fdate(q["date"])}</span></a>' for q in group)
-        rtoc = ('<nav class="rtoc" aria-label="목차"><h2>목차</h2><ol>' + ''.join(f'<li><a href="#{E(h)}">{E(t)}</a></li>' for h, t in toc) + '</ol></nav>') if toc else ''
-        side = (f'<aside class="sl" aria-label="글 목록">{rtoc}<div class="sl-h"><h2>{E(gname)} <span>{len(group)}편</span></h2><a href="{gurl}">전체 보기</a></div>'
-                f'<div class="sl-q"><input id="slq" type="search" placeholder="제목 검색" aria-label="목록에서 제목 검색" autocomplete="off"></div>'
-                f'<div class="sl-body">{rows}<p class="lemp" hidden>조건에 맞는 글이 없습니다</p></div></aside>')
-        back = f'<a class="sp-back" href="{gurl}">← {E(gname)}</a>'
-        if ser:
-            serbox = (f'<details class="serbox"><summary><small>시리즈</small><b>{E(ser["name"])}</b>'
-                      f'<span>{p["series"][1]}/{ser["count"]}</span></summary><div class="sl-body">{rows}</div></details>')
+        lis = ''.join(f'<li{" class=on" if q is p else ""}><a href="{purl(q)}"{" aria-current=page" if q is p else ""}><i>{q["series"][1]:02d}</i>{E(q["title"])}</a></li>'
+                      for q in ser['posts'])
+        serbox = (f'<details class="serbox"><summary><small>시리즈</small><b>{E(ser["name"])}</b>'
+                  f'<span>{p["series"][1]}/{ser["count"]}</span></summary><ol>{lis}</ol></details>')
     rel = [] if hidden else related(p)
-    relbox = ('<div class="sh"><h2>함께 읽을 글</h2></div>' + table(rel, list(range(1, len(rel) + 1)), sort='', lite=True)) if rel else ''
+    relbox = ('<section class="hs"><div class="sh"><h2>함께 읽을 글</h2></div>' + plist(rel, 'date') + '</section>') if rel else ''
     cm = ''
     if GISCUS.get('repo_id') and GISCUS.get('category_id'):
-        cm = (f'<div class="sh"><h2>댓글</h2></div><div class="cmt"><script src="https://giscus.app/client.js" data-repo="{GISCUS["repo"]}" '
+        cm = (f'<section class="hs cmt"><div class="sh"><h2>댓글</h2></div><script src="https://giscus.app/client.js" data-repo="{GISCUS["repo"]}" '
               f'data-repo-id="{GISCUS["repo_id"]}" data-category="{GISCUS["category"]}" data-category-id="{GISCUS["category_id"]}" '
               f'data-mapping="pathname" data-strict="1" data-reactions-enabled="1" data-emit-metadata="0" data-input-position="top" '
-              f'data-theme="preferred_color_scheme" data-lang="ko" data-loading="lazy" crossorigin="anonymous" async></script></div>')
+              f'data-theme="preferred_color_scheme" data-lang="ko" data-loading="lazy" crossorigin="anonymous" async></script></section>')
     ld = json.dumps({"@context": "https://schema.org", "@type": "BlogPosting", "headline": p['title'],
                      "datePublished": p['date'].replace(' ', 'T') + ':00+09:00', "dateModified": p['mod'].replace(' ', 'T') + ':00+09:00',
                      "url": f"{C['url']}{purl(p)}", "author": {"@type": "Person", "name": C['site']}}, ensure_ascii=False)
@@ -660,18 +616,21 @@ for p in allposts:
         hl = ('<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">'
               '<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>'
               '<script>addEventListener("DOMContentLoaded",function(){if(window.hljs)document.querySelectorAll(".legacy pre code").forEach(function(e){hljs.highlightElement(e)})})</script>')
-    meta = f'<span>{fdate(p["date"])}</span><span>읽는 시간 {p["mins"]}분</span>' + \
-        ('' if unl else f'<span><a href="{cat_url(p["cat"])}">{E(leaf(p["cat"]))}</a></span>')
+    if ser:
+        kick = f'<a class="kick" href="{ser_url(ser)}">{E(ser["name"])} {p["series"][1]}/{ser["count"]}</a>'
+    else:
+        kick = '' if unl else f'<a class="kick" href="{cat_url(p["cat"])}">{E(leaf(p["cat"]))}</a>'
+    aside = ('<aside class="ptoc"><nav class="rtoc" aria-label="목차"><h2>목차</h2><ol>' +
+             ''.join(f'<li><a href="#{E(h)}">{E(t)}</a></li>' for h, t in toc) + '</ol></nav></aside>') if toc else ''
     foot = f'<div class="post-foot">{tags}</div>' if tags else ''
-    main = f'''{back}<header class="dh"><div><h1>{E(p['title'])}{ser_badge(p, True) if ser else ''}</h1><div class="dmeta">{meta}</div></div>{f'<a class="btn" href="{gurl}">목록</a>' if group else ''}</header>
+    main = f'''{aside}<header class="pth">{kick}<h1>{E(p['title'])}</h1><p class="pmeta"><time datetime="{p['date'][:10]}">{fdate(p['date'])}</time><span>읽는 시간 {p['mins']}분</span></p></header>
 <article class="post-card{paper}{kind}"><div class="post-body">{body}</div>{foot}</article>
 {serbox}<nav class="pn" aria-label="이전 다음">{pn}</nav>
 {relbox}{cm}'''
     cur = 'about' if purl(p) == C['about'] else None if unl else ('ser:' + ser['key'] if ser else p['cat'])
     write(purl(p), head(p['title'], p['excerpt'] or p['title'], purl(p), p['thumb'],
                         f'<script type="application/ld+json">{ld}</script>{hl}', noindex=hidden, cur=cur) +
-          shell(f'<div class="split">{side}<div class="sp">{main}</div></div>' if side else f'<div class="sp solo">{main}</div>',
-                cls=' post' + (' has-toc' if toc and side else '')) + footer())
+          shell(main, cls=' post' + (' has-toc' if toc else '')) + footer())
 
 # redirects for moved category pages
 for old, new in C.get('redirects', {}).items():
@@ -686,7 +645,7 @@ write('/search/', '<!doctype html><html lang="ko"><head><meta charset="utf-8"><m
 
 # 404
 write('/404.html', head('페이지 없음', '페이지를 찾을 수 없습니다', '/404.html', noindex=True) + shell(
-    page_head('페이지를 찾을 수 없습니다') + '<div class="acts"><a class="btn pri" href="/">홈으로</a><a class="btn" href="/category/">전체 글</a></div>') + footer())
+    lhead('페이지를 찾을 수 없습니다') + '<p class="acts"><a class="btn pri" href="/">홈으로</a><a class="btn" href="/category/">전체 글</a></p>') + footer())
 
 # rss
 now = datetime.datetime.now(KST)
